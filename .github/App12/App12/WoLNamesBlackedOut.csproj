@@ -176,9 +176,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2957" />
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.6.5" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
   </ItemGroup>
 
   <ItemGroup>
@@ -245,6 +245,17 @@
     <ApplicationIcon>WoLNamesBlackedOut.ico</ApplicationIcon>
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
   </PropertyGroup>
+  <Target Name="GenerateNuGetLicenseData" BeforeTargets="XamlPreCompile;CoreCompile">
+    <PropertyGroup>
+      <NuGetLicenseDataFile>$(MSBuildProjectDirectory)\$(IntermediateOutputPath)NuGetLicenseData.g.cs</NuGetLicenseDataFile>
+    </PropertyGroup>
+    <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\GenerateNuGetLicenses.ps1&quot; -AssetsFile &quot;$(ProjectAssetsFile)&quot; -TargetFramework &quot;$(TargetFramework)&quot; -RuntimeIdentifier &quot;$(RuntimeIdentifier)&quot; -NativePackagesFile &quot;$(MSBuildProjectDirectory)\..\..\WoLNamesBlackedOut_DLL\packages.config&quot; -NativePackagesDirectory &quot;$(MSBuildProjectDirectory)\..\..\packages&quot; -OutputFile &quot;$(NuGetLicenseDataFile)&quot;" />
+    <ItemGroup>
+      <Compile Include="$(NuGetLicenseDataFile)" />
+      <FileWrites Include="$(NuGetLicenseDataFile)" />
+    </ItemGroup>
+  </Target>
+
   <Target Name="SyncNativeDllForPackaging" AfterTargets="Build">
     <ItemGroup>
       <NativeDllCandidate Include="$(ProjectDir)..\..\WoLNamesBlackedOut_DLL\$(Platform)\$(Configuration)\WoLNamesBlackedOut_DLL.dll" Condition="Exists('$(ProjectDir)..\..\WoLNamesBlackedOut_DLL\$(Platform)\$(Configuration)\WoLNamesBlackedOut_DLL.dll')" />

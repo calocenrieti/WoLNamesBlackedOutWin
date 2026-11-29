@@ -2322,6 +2322,7 @@ namespace WoLNamesBlackedOut
 
             // 最適化プロファイルは常にStep3（UIは非表示）
             OptimizationModeComboBox.SelectedIndex = 3;
+            RestoreMaskTypeSelections();
             string initialBlackedType = GetComboText(BlackedOut_ComboBox, "Solid");
             string initialFixedType = GetComboText(FixedFrame_ComboBox, "Solid");
             ConfigureMaskSliderForType(BlackedOutSlideBar, initialBlackedType);
@@ -2997,6 +2998,74 @@ namespace WoLNamesBlackedOut
             return fallback;
         }
 
+        private static string GetMaskTypeSelectionsPath()
+        {
+            return System.IO.Path.Combine(GetAppDataRootPath(), "WoLNamesBlackedOut", "mask-type-selections.json");
+        }
+
+        private void RestoreMaskTypeSelections()
+        {
+            try
+            {
+                string json = File.ReadAllText(GetMaskTypeSelectionsPath());
+                string[]? selections = System.Text.Json.JsonSerializer.Deserialize<string[]>(json);
+                if (selections == null || selections.Length != 2)
+                {
+                    Debug.WriteLine("Invalid mask type selections file.");
+                    return;
+                }
+
+                RestoreMaskTypeSelection(BlackedOut_ComboBox, selections[0]);
+                RestoreMaskTypeSelection(FixedFrame_ComboBox, selections[1]);
+            }
+            catch (FileNotFoundException)
+            {
+            }
+            catch (DirectoryNotFoundException)
+            {
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is System.Text.Json.JsonException)
+            {
+                Debug.WriteLine($"Failed to restore mask type selections: {ex}");
+            }
+        }
+
+        private static void RestoreMaskTypeSelection(ComboBox comboBox, string? selection)
+        {
+            foreach (object item in comboBox.Items)
+            {
+                if (item is ComboBoxItem comboBoxItem && comboBoxItem.Content is string value && value == selection)
+                {
+                    comboBox.SelectedItem = item;
+                    return;
+                }
+            }
+
+            Debug.WriteLine($"Unrecognized mask type selection: {selection}");
+        }
+
+        private void SaveMaskTypeSelections()
+        {
+            if (BlackedOut_ComboBox.SelectedItem is not ComboBoxItem blackedOutItem || blackedOutItem.Content is not string blackedOutType
+                || FixedFrame_ComboBox.SelectedItem is not ComboBoxItem fixedFrameItem || fixedFrameItem.Content is not string fixedFrameType)
+            {
+                Debug.WriteLine("Cannot save mask type selections: a selection is missing.");
+                return;
+            }
+
+            try
+            {
+                string path = GetMaskTypeSelectionsPath();
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
+                string json = System.Text.Json.JsonSerializer.Serialize(new[] { blackedOutType, fixedFrameType });
+                File.WriteAllText(path, json);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                Debug.WriteLine($"Failed to save mask type selections: {ex}");
+            }
+        }
+
         private string GetEffectiveCodecForCurrentRun()
         {
             bool forXEnabled = ForX?.IsChecked == true;
@@ -3350,6 +3419,7 @@ namespace WoLNamesBlackedOut
                 return;
             }
 
+            SaveMaskTypeSelections();
             BeginWindowClosing();
 
             _ = Task.Run(async () =>
@@ -3383,6 +3453,7 @@ namespace WoLNamesBlackedOut
 
         private void AppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
         {
+            SaveMaskTypeSelections();
             BeginWindowClosing();
         }
 
@@ -6176,44 +6247,50 @@ namespace WoLNamesBlackedOut
         }
         private async void LicenseButton_Click(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
         {
-            var aboutDialog = new ContentDialog
+            var licenseList = new StackPanel
             {
-                Content = new ScrollViewer()
+                Children =
                 {
-                    Content = new StackPanel
-                    {
-                        Children =
-                        {
                             //c++
                             new HyperlinkButton { Content = "FFmpeg 9.01", NavigateUri = new Uri("http://www.gnu.org/licenses/old-licenses/lgpl-2.1.html"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
                             new HyperlinkButton { Content = "ByteTrack-cpp", NavigateUri = new Uri("https://github.com/derpda/ByteTrack-cpp/blob/main/LICENSE"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
                             new HyperlinkButton { Content = "Eigen 5.0.0", NavigateUri = new Uri("https://gitlab.com/libeigen/eigen/-/blob/master/COPYING.APACHE"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
                             new HyperlinkButton { Content = "OpenCV 4.13", NavigateUri = new Uri("https://github.com/opencv/opencv/blob/5.x/LICENSE"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
-                            new HyperlinkButton { Content = "Microsoft.Windows.AI.MachineLearning 2.5.96", NavigateUri = new Uri("https://www.nuget.org/packages/Microsoft.Windows.AI.MachineLearning/2.5.96/license"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
-                            new HyperlinkButton { Content = "Microsoft.Windows.CppWinRT 3.0.260818.1", NavigateUri = new Uri("https://www.nuget.org/packages/Microsoft.Windows.CppWinRT/3.0.260818.1/license"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
-                            //c#
-                            new HyperlinkButton { Content = "Microsoft.WindowsAppSDK 2.6.5", NavigateUri = new Uri("https://www.nuget.org/packages/Microsoft.WindowsAppSDK/2.6.5/license"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
-                            new HyperlinkButton { Content = "Microsoft.Windows.SDK.BuildTools 10.0.28000.2957", NavigateUri = new Uri("https://aka.ms/WinSDKLicenseURL"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
-                            new HyperlinkButton { Content = "Microsoft.Windows.SDK.BuildTools.MSIX 1.7.251221100", NavigateUri = new Uri("https://www.nuget.org/packages/Microsoft.WindowsSDK.BuildTools.MSIX/1.7.251221100/license"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
-                            new HyperlinkButton { Content = "Microsoft.Windows.AI.MachineLearning 2.4.89", NavigateUri = new Uri("https://www.nuget.org/packages/Microsoft.Windows.AI.MachineLearning/2.4.89/license"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
-                            new HyperlinkButton { Content = "Microsoft.WindowsAppSDK.AI 2.6.5", NavigateUri = new Uri("https://www.nuget.org/packages/Microsoft.WindowsAppSDK.AI/2.6.5/license"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
-                            new HyperlinkButton { Content = "Microsoft.WindowsAppSDK.Base 2.6.5", NavigateUri = new Uri("https://www.nuget.org/packages/Microsoft.WindowsAppSDK.Base/2.6.5/license"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
-                            new HyperlinkButton { Content = "Microsoft.WindowsAppSDK.DWrite 2.6.5", NavigateUri = new Uri("https://www.nuget.org/packages/Microsoft.WindowsAppSDK.DWrite/2.6.5/license"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
-                            new HyperlinkButton { Content = "Microsoft.WindowsAppSDK.Foundation 2.6.5", NavigateUri = new Uri("https://www.nuget.org/packages/Microsoft.WindowsAppSDK.Foundation/2.6.5/license"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
-                            new HyperlinkButton { Content = "Microsoft.WindowsAppSDK.InteractiveExperien 2.6.5", NavigateUri = new Uri("https://www.nuget.org/packages/Microsoft.WindowsAppSDK.InteractiveExperiences/2.6.5/license"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
-                            new HyperlinkButton { Content = "Microsoft.WindowsAppSDK.ML 2.6.5", NavigateUri = new Uri("https://www.nuget.org/packages/Microsoft.WindowsAppSDK.ML/2.6.5/license"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
-                            new HyperlinkButton { Content = "Microsoft.WindowsAppSDK.Runtime 2.6.5", NavigateUri = new Uri("https://www.nuget.org/packages/Microsoft.WindowsAppSDK.Runtime/2.6.5/license"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
-                            new HyperlinkButton { Content = "Microsoft.WindowsAppSDK.Search 2.6.5", NavigateUri = new Uri("https://www.nuget.org/packages/Microsoft.WindowsAppSDK.Search/2.6.5/license"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
-                            new HyperlinkButton { Content = "Microsoft.WindowsAppSDK.Widgets 2.6.5", NavigateUri = new Uri("https://www.nuget.org/packages/Microsoft.WindowsAppSDK.Widgets/2.6.5/license"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
-                            new HyperlinkButton { Content = "Microsoft.WindowsAppSDK.WinUI 2.6.5", NavigateUri = new Uri("https://www.nuget.org/packages/Microsoft.WindowsAppSDK.WinUI/2.6.5/license"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
-                            new HyperlinkButton { Content = "Microsoft.Web.WebView2 1.0.4314.35", NavigateUri = new Uri("https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4314.35/license"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
-                            new HyperlinkButton { Content = "System.Numerics.Tensors 9.0.0", NavigateUri = new Uri("https://licenses.nuget.org/MIT"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
                             //model
                             new HyperlinkButton { Content = "PaddleOCR (model)", NavigateUri = new Uri("https://github.com/PaddlePaddle/PaddleOCR?tab=Apache-2.0-1-ov-file"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
-                            new HyperlinkButton { Content = "Ultralytics 8.4.7 (model)", NavigateUri = new Uri("https://www.ultralytics.com/legal/agpl-3-0-software-license"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
-                        }
-                    }
-                },
+                            new HyperlinkButton { Content = "Ultralytics YOLO26 (model)", NavigateUri = new Uri("https://www.ultralytics.com/legal/agpl-3-0-software-license"), Margin = new Microsoft.UI.Xaml.Thickness(0, 0, 0, 10) ,HorizontalAlignment = HorizontalAlignment.Center },
+                }
+            };
+
+            int insertIndex = 4;
+            foreach (var package in NuGetLicenseData.Packages)
+            {
+                string label = $"{package.Name} {package.Version} ({package.License})";
+                if (package.Url != null)
+                {
+                    licenseList.Children.Insert(insertIndex++, new HyperlinkButton
+                    {
+                        Content = label,
+                        NavigateUri = new Uri(package.Url),
+                        Margin = new Thickness(0, 0, 0, 10),
+                        HorizontalAlignment = HorizontalAlignment.Center
+                    });
+                }
+                else
+                {
+                    licenseList.Children.Insert(insertIndex++, new TextBlock
+                    {
+                        Text = label,
+                        Margin = new Thickness(0, 0, 0, 10),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                }
+            }
+
+            var aboutDialog = new ContentDialog
+            {
+                Content = new ScrollViewer { Content = licenseList },
                 CloseButtonText = "Close"
             };
 
