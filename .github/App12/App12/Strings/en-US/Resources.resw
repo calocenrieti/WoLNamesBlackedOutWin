@@ -159,6 +159,24 @@
   <data name="SettingSectionTitle.Text" xml:space="preserve">
     <value>Setting</value>
   </data>
+  <data name="MaskTypeSolid.Content" xml:space="preserve">
+    <value>Solid</value>
+  </data>
+  <data name="MaskTypeMosaic.Content" xml:space="preserve">
+    <value>Mosaic</value>
+  </data>
+  <data name="MaskTypeBlur.Content" xml:space="preserve">
+    <value>Blur</value>
+  </data>
+  <data name="MaskTypeInpaint.Content" xml:space="preserve">
+    <value>Inpaint</value>
+  </data>
+  <data name="MaskTypeImage.Content" xml:space="preserve">
+    <value>Image</value>
+  </data>
+  <data name="MaskTypeNoInference.Content" xml:space="preserve">
+    <value>No_Inference</value>
+  </data>
   <data name="BlackedOutTypeText.Text" xml:space="preserve">
     <value> BlackedOut Type</value>
   </data>

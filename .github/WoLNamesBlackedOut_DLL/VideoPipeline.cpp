@@ -146,6 +146,15 @@ bool VideoPipeline::Initialize(const PipelineConfig& config) {
 		return false;
 	}
 	PipelineLog("[VideoPipeline::Initialize] D3D11 device OK\n");
+	if (config_.hdr_transfer_mode != HdrTransferMode::None) {
+		if (!hdr_to_sdr_shader_.Initialize(device_manager_.GetDevice())) {
+			ReportStatus("PIPELINE_INIT_FAILED: HDR to SDR shader initialization");
+			PipelineLog("[VideoPipeline::Initialize] FAILED: HDR to SDR shader init\n");
+			return false;
+		}
+		PipelineLogFmt("[VideoPipeline::Initialize] HDR to SDR enabled (transfer=%d, BT.2020=%d)\n",
+			static_cast<int>(config_.hdr_transfer_mode), config_.source_is_bt2020 ? 1 : 0);
+	}
 
 	// 2. GPU判別とエンコーダー自動選択
 	GpuVendor gpu_vendor = device_manager_.GetGpuVendor();
@@ -159,18 +168,20 @@ bool VideoPipeline::Initialize(const PipelineConfig& config) {
 	// Encoder は AutoDetectEncoder() の結果で判別
 	std::cout << "Encoder: Auto-detected" << std::endl;
 
-	// 3. WinML初期化
-	PipelineLog("[VideoPipeline::Initialize] Step 2: WinML init\n");
-	winml_utils_.SetD3D11Device(device_manager_.GetDevice(), device_manager_.GetContext());
-	winml_utils_.SetGpuVendor(device_manager_.GetGpuVendor());
-	if (!winml_utils_.Initialize()) {
-		PipelineLog("[VideoPipeline::Initialize] FAILED: WinML init\n");
-		return false;
+	if (config_.blacked_type != MaskType::No_Inference) {
+		PipelineLog("[VideoPipeline::Initialize] Step 2: WinML init\n");
+		winml_utils_.SetD3D11Device(device_manager_.GetDevice(), device_manager_.GetContext());
+		winml_utils_.SetGpuVendor(device_manager_.GetGpuVendor());
+		if (!winml_utils_.Initialize()) {
+			PipelineLog("[VideoPipeline::Initialize] FAILED: WinML init\n");
+			return false;
+		}
+		PipelineLog("[VideoPipeline::Initialize] WinML OK\n");
+	} else {
+		PipelineLog("[VideoPipeline::Initialize] Name detection disabled; skipping YOLO and OCR\n");
 	}
-	PipelineLog("[VideoPipeline::Initialize] WinML OK\n");
 
-	// 4. ONNXモデルロード
-	if (config_.model_path) {
+	if (config_.blacked_type != MaskType::No_Inference && config_.model_path) {
 		PipelineLog("[VideoPipeline::Initialize] Step 3: Load ONNX model\n");
 		if (!winml_utils_.LoadModel(config_.model_path)) {
 			PipelineLog("[VideoPipeline::Initialize] FAILED: Load ONNX model\n");
@@ -231,7 +242,7 @@ bool VideoPipeline::Initialize(const PipelineConfig& config) {
 		PipelineLog("[VideoPipeline::Initialize] Step 4: Compute Shader not supported (FeatureLevel < 11_0), using CPU/OpenCV pipeline\n");
 	}
 
-	if (config_.exclude_by_name_enabled) {
+	if (config_.blacked_type != MaskType::No_Inference && config_.exclude_by_name_enabled) {
 		PipelineLog("[VideoPipeline::Initialize] Step 5: Init ByteTrack + OCR\n");
 		const int tracker_fps = std::max(1, config_.fps);
 		tracker_ = std::make_unique<ByteTrackInterop::Tracker>(
@@ -629,6 +640,10 @@ bool VideoPipeline::Initialize(const PipelineConfig& config) {
 	encoder_ctx_->bit_rate = config_.bitrate;
 	encoder_ctx_->framerate = { output_fps, 1 };
 	encoder_ctx_->time_base = { 1, output_fps };
+	encoder_ctx_->color_primaries = AVCOL_PRI_BT709;
+	encoder_ctx_->color_trc = AVCOL_TRC_BT709;
+	encoder_ctx_->colorspace = AVCOL_SPC_BT709;
+	encoder_ctx_->color_range = AVCOL_RANGE_MPEG;
 	encoder_ctx_->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
 
 	// Phase 3A: NVENC / AMF は D3D11 HWフレーム（GPUゼロコピー）を使用
@@ -744,7 +759,7 @@ PipelineResult VideoPipeline::Run() {
 	decode_thread_ = std::thread(&VideoPipeline::DecodeThread, this);
 	inference_thread_ = std::thread(&VideoPipeline::InferenceThread, this);
 	encode_thread_ = std::thread(&VideoPipeline::EncodeThread, this);
-	if (config_.exclude_by_name_enabled && ocr_recognizer_.IsReady()) {
+	if (config_.blacked_type != MaskType::No_Inference && config_.exclude_by_name_enabled && ocr_recognizer_.IsReady()) {
 		ocr_thread_ = std::thread(&VideoPipeline::OcrThread, this);
 	}
 	PipelineLog("[VideoPipeline::Run] Threads started, waiting for completion\n");
@@ -1123,6 +1138,14 @@ void VideoPipeline::DecodeThread() {
 							frame->width, frame->height, (AVPixelFormat)target->format,
 							frame->width, frame->height, AV_PIX_FMT_BGRA,
 							SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
+						if (sws && config_.hdr_transfer_mode != HdrTransferMode::None && config_.source_is_bt2020) {
+							const int sourceRange = target->color_range == AVCOL_RANGE_JPEG ? 1 : 0;
+							sws_setColorspaceDetails(
+								sws,
+								sws_getCoefficients(SWS_CS_ITU709), sourceRange,
+								sws_getCoefficients(SWS_CS_ITU709), 1,
+								0, 1 << 16, 1 << 16);
+						}
 						if (sws) {
 							std::vector<uint8_t> pixels(frame->width * frame->height * 4);
 							uint8_t* dst_data[1] = { pixels.data() };
@@ -1157,6 +1180,24 @@ void VideoPipeline::DecodeThread() {
 						PipelineLog("[DecodeThread] WARNING: Failed to upload SW frame, skipping\n");
 					}
 				}
+
+					if (gpu_frame.texture.Get() && config_.hdr_transfer_mode != HdrTransferMode::None) {
+						Microsoft::WRL::ComPtr<ID3D11Texture2D> sdrTexture;
+						if (!hdr_to_sdr_shader_.Process(
+							device_manager_.GetContext(),
+							gpu_frame.texture.Get(),
+							config_.hdr_transfer_mode,
+							config_.source_is_bt2020,
+							sdrTexture)) {
+							ReportStatus("HDR_TO_SDR_FAILED: GPU tone mapping failed");
+							PipelineLog("[DecodeThread] HDR to SDR GPU conversion failed\n");
+							encode_failed_ = true;
+							stop_requested_ = true;
+							av_frame_unref(frame);
+							break;
+						}
+						gpu_frame.texture = std::move(sdrTexture);
+					}
 
 					gpu_frame.width = frame->width;
 					gpu_frame.height = frame->height;
@@ -1257,7 +1298,7 @@ void VideoPipeline::InferenceThread() {
 		PreProcessResult preproc{};
 
 		// ONNX Runtime推論（PreviewPipelineと同様に元フレームを直接入力）
-		if (winml_utils_.IsModelLoaded() && frame.texture.Get()) {
+		if (config_.blacked_type != MaskType::No_Inference && winml_utils_.IsModelLoaded() && frame.texture.Get()) {
 			try {
 				// 推論実行（D3D11テクスチャから直接入力）
 				auto input_names = winml_utils_.GetInputNames();
@@ -2214,6 +2255,10 @@ void VideoPipeline::EncodeThread() {
 
 			device_manager_.GetContext()->Flush();
 			hw_frame->pts = output_pts;
+			hw_frame->color_primaries = AVCOL_PRI_BT709;
+			hw_frame->color_trc = AVCOL_TRC_BT709;
+			hw_frame->colorspace = AVCOL_SPC_BT709;
+			hw_frame->color_range = AVCOL_RANGE_MPEG;
 			PipelineLog("[EncodeThread] Sending D3D11 HW frame to encoder...\n");
 			ret = avcodec_send_frame(encoder_ctx_, hw_frame);
 			auto encode_end = std::chrono::high_resolution_clock::now();
@@ -2307,6 +2352,10 @@ void VideoPipeline::EncodeThread() {
 			}
 
 			sw_frame->pts = output_pts;
+			sw_frame->color_primaries = AVCOL_PRI_BT709;
+			sw_frame->color_trc = AVCOL_TRC_BT709;
+			sw_frame->colorspace = AVCOL_SPC_BT709;
+			sw_frame->color_range = AVCOL_RANGE_MPEG;
 			PipelineLog("[EncodeThread] Sending NV12 SW frame to encoder...\n");
 			ret = avcodec_send_frame(encoder_ctx_, sw_frame);
 			auto encode_end = std::chrono::high_resolution_clock::now();

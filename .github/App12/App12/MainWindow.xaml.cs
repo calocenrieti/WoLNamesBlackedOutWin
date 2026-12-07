@@ -100,6 +100,7 @@ namespace WoLNamesBlackedOut
         private int v_height;
         private int v_nb_frames;
         private string v_color_primaries;
+        private string v_color_transfer;
         private string v_file_path;
         private int v_start_time;
         private int v_end_time;
@@ -2980,22 +2981,7 @@ namespace WoLNamesBlackedOut
 
         private static string GetComboText(ComboBox comboBox, string fallback)
         {
-            if (comboBox.SelectedItem is string s)
-            {
-                return s;
-            }
-
-            if (comboBox.SelectedItem is ComboBoxItem item && item.Content is string cs)
-            {
-                return cs;
-            }
-
-            if (comboBox.SelectedValue is string sv)
-            {
-                return sv;
-            }
-
-            return fallback;
+            return TryGetMaskTypeFromSelectionItem(comboBox.SelectedItem) ?? fallback;
         }
 
         private static string GetMaskTypeSelectionsPath()
@@ -3034,7 +3020,7 @@ namespace WoLNamesBlackedOut
         {
             foreach (object item in comboBox.Items)
             {
-                if (item is ComboBoxItem comboBoxItem && comboBoxItem.Content is string value && value == selection)
+                if (item is ComboBoxItem comboBoxItem && comboBoxItem.Tag is string value && value == selection)
                 {
                     comboBox.SelectedItem = item;
                     return;
@@ -3046,8 +3032,8 @@ namespace WoLNamesBlackedOut
 
         private void SaveMaskTypeSelections()
         {
-            if (BlackedOut_ComboBox.SelectedItem is not ComboBoxItem blackedOutItem || blackedOutItem.Content is not string blackedOutType
-                || FixedFrame_ComboBox.SelectedItem is not ComboBoxItem fixedFrameItem || fixedFrameItem.Content is not string fixedFrameType)
+            if (BlackedOut_ComboBox.SelectedItem is not ComboBoxItem blackedOutItem || blackedOutItem.Tag is not string blackedOutType
+                || FixedFrame_ComboBox.SelectedItem is not ComboBoxItem fixedFrameItem || fixedFrameItem.Tag is not string fixedFrameType)
             {
                 Debug.WriteLine("Cannot save mask type selections: a selection is missing.");
                 return;
@@ -3304,14 +3290,14 @@ namespace WoLNamesBlackedOut
             return Task.CompletedTask;
         }
 
-        private static string? TryGetMaskTypeFromSelectionItem(object item)
+        private static string? TryGetMaskTypeFromSelectionItem(object? item)
         {
             if (item is ComboBoxItem comboBoxItem)
             {
-                return comboBoxItem.Content?.ToString();
+                return comboBoxItem.Tag as string;
             }
 
-            return item?.ToString();
+            return item as string;
         }
 
         private static double GetDefaultSliderValueForMaskType(string value)
@@ -3952,7 +3938,8 @@ namespace WoLNamesBlackedOut
                     FrameSlideBar.Maximum = totalSeconds;
                     FrameTextBlock_e.Text = $"{totalMinutes}:{remainingSeconds:D2}";
 
-                    v_color_primaries = properties["color_primaries"];
+                    v_color_primaries = properties.GetValueOrDefault("color_primaries", "unknown");
+                    v_color_transfer = properties.GetValueOrDefault("color_transfer", "unknown");
                     v_hasAudio = properties.TryGetValue("has_audio", out var audioValue) && audioValue == "true";
                 }
 
@@ -4266,6 +4253,7 @@ namespace WoLNamesBlackedOut
                 double trim_end_seconds,
                 float conf_threshold,
                 [MarshalAs(UnmanagedType.LPUTF8Str)] string color_primaries,
+                [MarshalAs(UnmanagedType.LPUTF8Str)] string color_transfer,
                 [In] RectInfo[] rects, int count,
                 ColorInfo name_color, ColorInfo fixframe_color,
                 [MarshalAs(UnmanagedType.I1)] bool copyright,
@@ -4717,7 +4705,8 @@ namespace WoLNamesBlackedOut
                 float fixedImageRandomMaxScale = 2.0f,
                 int fixedImageRandomIntervalFrames = 90,
                 bool fixedImageRandomAllowOverflow = false,
-                bool boostBlurForCpuPipeline = false)
+                bool boostBlurForCpuPipeline = false,
+                string colorTransfer = "unknown")
             {
                 return Task.Run(() =>
                 {
@@ -4726,7 +4715,7 @@ namespace WoLNamesBlackedOut
                     int normalizedBlackedOutParam = NormalizeMaskParamForNative(blackedOut, blackedout_param, boostBlurForCpuPipeline);
                     int normalizedFixedFrameParam = NormalizeMaskParamForNative(fixedFrame, fixedFrame_param, boostBlurForCpuPipeline);
                     return ProcessVideo(inputVideoPath, outputVideoPath, codec, hwaccel, width, height, fps, trimStartSeconds, trimEndSeconds, confThreshold,
-                        colorPrimaries, rects, count, nameColor, fixframeColor, copyright,
+                        colorPrimaries, colorTransfer, rects, count, nameColor, fixframeColor, copyright,
                         blackedOut, fixedFrame, normalizedBlackedOutParam, normalizedFixedFrameParam,
                         copyrightOffsetX, copyrightOffsetY, copyrightScale, copyrightImagePath ?? string.Empty,
                         excludeByNameEnabled,
@@ -4791,7 +4780,8 @@ namespace WoLNamesBlackedOut
                     float fixedImageRandomMaxScale = 2.0f,
                     int fixedImageRandomIntervalFrames = 90,
                     bool fixedImageRandomAllowOverflow = false,
-                  bool boostBlurForCpuPipeline = false)
+                  bool boostBlurForCpuPipeline = false,
+                  string colorTransfer = "unknown")
             {
                 return RunDmlMainAsync(inputVideoPath, outputVideoPath, codec, hwaccel, width, height, fps, trimStartSeconds, trimEndSeconds, confThreshold,
                     colorPrimaries, rects, count, nameColor, fixframeColor, copyright,
@@ -4823,7 +4813,8 @@ namespace WoLNamesBlackedOut
                     fixedImageRandomMaxScale,
                     fixedImageRandomIntervalFrames,
                     fixedImageRandomAllowOverflow,
-                    boostBlurForCpuPipeline);
+                    boostBlurForCpuPipeline,
+                    colorTransfer);
             }
             public sealed class PreviewFrameResult
             {
@@ -5264,6 +5255,15 @@ namespace WoLNamesBlackedOut
             return this.Content is FrameworkElement root
                 ? root.FindName("ProcessingPreviewIntervalSlider") as Slider
                 : null;
+        }
+
+        private void UpdateProcessingPreviewIntervalEnabled()
+        {
+            var slider = GetProcessingPreviewIntervalSlider();
+            if (slider != null)
+            {
+                slider.IsEnabled = ProcessingPreviewEnabledCheckBox?.IsEnabled == true && IsProcessingPreviewRequested();
+            }
         }
 
         private int GetProcessingPreviewIntervalMilliseconds()
@@ -5914,7 +5914,7 @@ namespace WoLNamesBlackedOut
         private async Task<Dictionary<string, string>> GetVideoProperties(StorageFile file)
         {
             var ffprobePath = System.IO.Path.Combine(AppContext.BaseDirectory, "ffprobe.exe");
-            var arguments = $"-v error -select_streams v:0 -show_entries stream=width,height,color_primaries,r_frame_rate,avg_frame_rate,nb_frames:format=duration -of default=nw=1 \"{file.Path}\"";
+            var arguments = $"-v error -select_streams v:0 -show_entries stream=width,height,color_primaries,color_transfer,r_frame_rate,avg_frame_rate,nb_frames:format=duration -of default=nw=1 \"{file.Path}\"";
 
             var processStartInfo = new ProcessStartInfo
             {
@@ -6045,11 +6045,7 @@ namespace WoLNamesBlackedOut
                 YoloThresholdSlider.IsEnabled = false;
                 DisableAudio.IsEnabled = false;
                 ProcessingPreviewEnabledCheckBox.IsEnabled = false;
-                var processingPreviewIntervalSlider = GetProcessingPreviewIntervalSlider();
-                if (processingPreviewIntervalSlider != null)
-                {
-                    processingPreviewIntervalSlider.IsEnabled = false;
-                }
+                UpdateProcessingPreviewIntervalEnabled();
                 SelectCopyrightImageButton.IsEnabled = false;
                 SetSliderToStartButton.IsEnabled = false;
                 SetSliderToEndButton.IsEnabled = false;
@@ -6106,11 +6102,7 @@ namespace WoLNamesBlackedOut
                 YoloThresholdSlider.IsEnabled = true;
                 DisableAudio.IsEnabled = isVideoFile;
                 ProcessingPreviewEnabledCheckBox.IsEnabled = isVideoFile;
-                var processingPreviewIntervalSlider = GetProcessingPreviewIntervalSlider();
-                if (processingPreviewIntervalSlider != null)
-                {
-                    processingPreviewIntervalSlider.IsEnabled = isVideoFile;
-                }
+                UpdateProcessingPreviewIntervalEnabled();
                 SelectCopyrightImageButton.IsEnabled = true;
                 ExcludeByNameEnabledCheckBox.IsEnabled = true;
                 OpenExcludeByNameSettingsButton.IsEnabled = excludeByNameEnabled;
@@ -6466,11 +6458,11 @@ namespace WoLNamesBlackedOut
 
         private async Task ExtractFrameToPng(string videoFilePath, int frameNumber, string outputPath)
         {
-            // HDR動画（bt2020）の場合のフィルタ
+            // PQ/HLG HDR動画の場合はプレビュー用静止画もSDRへ変換する。
             string hdrFilter = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv";
 
             string arguments = "";
-            if (v_color_primaries == "bt2020")
+            if (v_color_transfer == "smpte2084" || v_color_transfer == "arib-std-b67")
             {
                 arguments = $"-hwaccel \"{hwaccel}\" -ss {frameNumber} -i \"{videoFilePath}\" -vf \"{hdrFilter}\" -frames:v 1 -q:v 2 \"{outputPath}\"";
             }
@@ -6670,13 +6662,9 @@ namespace WoLNamesBlackedOut
                 UIControl_enable_false();
                 BlackedOutStartButton.IsEnabled = true;
                 ProcessingPreviewEnabledCheckBox.IsEnabled = true;
+                UpdateProcessingPreviewIntervalEnabled();
                 SetCropControlsEnabled(false);
                 RemoveCropOverlayShapes();
-                var processingPreviewIntervalSlider = GetProcessingPreviewIntervalSlider();
-                if (processingPreviewIntervalSlider != null)
-                {
-                    processingPreviewIntervalSlider.IsEnabled = true;
-                }
                 running_state = true;
                 string tempDirectory = System.IO.Path.GetTempPath();
                 string video_temp_filename_2 = System.IO.Path.Combine(tempDirectory, $"tmp_wol_{DateTime.Now:yyyyMMddHHmmssfff}_2.mp4");
@@ -6797,7 +6785,7 @@ namespace WoLNamesBlackedOut
                 var fixedFrameImageMaskSettings = GetFixedFrameImageMaskNativeSettings();
 
                 {
-                    processResult = await FrameProcessor.RunDmlMainAsync(video_temp_filename_1, video_temp_filename_2, effectiveCodec, hwaccel, v_width, v_height, v_fps, start_time, end_time, GetYoloThreshold(), v_color_primaries, rectInfos, rectInfos.Length, BlackedOut_color_icon_color_info, FixedFrame_color_icon_color_Info, Add_Copyright.IsChecked.Value, FrameProcessor.MaskTypeToNative(FrameProcessor.GetMaskTypeKind(GetComboText(BlackedOut_ComboBox, "Solid"))), FrameProcessor.MaskTypeToNative(FrameProcessor.GetMaskTypeKind(GetComboText(FixedFrame_ComboBox, "Solid"))), (int)BlackedOutSlideBar.Value, (int)FixedFrameSlideBar.Value, copyrightOffsetX, copyrightOffsetY, (float)copyrightZoomScale, copyrightImagePath ?? string.Empty, v_bitrate, preset, disableAudio, CropEnabledCheckBox?.IsChecked == true ? cropTop : 0, CropEnabledCheckBox?.IsChecked == true ? cropLeft : 0, CropEnabledCheckBox?.IsChecked == true ? cropRight : 0, CropEnabledCheckBox?.IsChecked == true ? cropBottom : 0, excludeByNameEnabled, ocrExpandPixels, ocrMaxRoisPerFrame, GetTextSimilarityThreshold(), maskExcludeTextCsv, maskOverheadEnabled, maskChatEnabled, maskPartyEnabled, maskGeneralEnabled, blackedOutImageMaskSettings.mode, blackedOutImageMaskSettings.path, blackedOutImageMaskSettings.randomMinScale, blackedOutImageMaskSettings.randomMaxScale, blackedOutImageMaskSettings.randomLayoutChangeIntervalFrames, blackedOutImageMaskSettings.randomAllowOverflow, fixedFrameImageMaskSettings.mode, fixedFrameImageMaskSettings.path, fixedFrameImageMaskSettings.randomMinScale, fixedFrameImageMaskSettings.randomMaxScale, fixedFrameImageMaskSettings.randomLayoutChangeIntervalFrames, fixedFrameImageMaskSettings.randomAllowOverflow, ShouldBoostBlurForCpuPipeline());
+                    processResult = await FrameProcessor.RunDmlMainAsync(video_temp_filename_1, video_temp_filename_2, effectiveCodec, hwaccel, v_width, v_height, v_fps, start_time, end_time, GetYoloThreshold(), v_color_primaries, rectInfos, rectInfos.Length, BlackedOut_color_icon_color_info, FixedFrame_color_icon_color_Info, Add_Copyright.IsChecked.Value, FrameProcessor.MaskTypeToNative(FrameProcessor.GetMaskTypeKind(GetComboText(BlackedOut_ComboBox, "Solid"))), FrameProcessor.MaskTypeToNative(FrameProcessor.GetMaskTypeKind(GetComboText(FixedFrame_ComboBox, "Solid"))), (int)BlackedOutSlideBar.Value, (int)FixedFrameSlideBar.Value, copyrightOffsetX, copyrightOffsetY, (float)copyrightZoomScale, copyrightImagePath ?? string.Empty, v_bitrate, preset, disableAudio, CropEnabledCheckBox?.IsChecked == true ? cropTop : 0, CropEnabledCheckBox?.IsChecked == true ? cropLeft : 0, CropEnabledCheckBox?.IsChecked == true ? cropRight : 0, CropEnabledCheckBox?.IsChecked == true ? cropBottom : 0, excludeByNameEnabled, ocrExpandPixels, ocrMaxRoisPerFrame, GetTextSimilarityThreshold(), maskExcludeTextCsv, maskOverheadEnabled, maskChatEnabled, maskPartyEnabled, maskGeneralEnabled, blackedOutImageMaskSettings.mode, blackedOutImageMaskSettings.path, blackedOutImageMaskSettings.randomMinScale, blackedOutImageMaskSettings.randomMaxScale, blackedOutImageMaskSettings.randomLayoutChangeIntervalFrames, blackedOutImageMaskSettings.randomAllowOverflow, fixedFrameImageMaskSettings.mode, fixedFrameImageMaskSettings.path, fixedFrameImageMaskSettings.randomMinScale, fixedFrameImageMaskSettings.randomMaxScale, fixedFrameImageMaskSettings.randomLayoutChangeIntervalFrames, fixedFrameImageMaskSettings.randomAllowOverflow, ShouldBoostBlurForCpuPipeline(), v_color_transfer);
                 }
 
                 stopwatch.Stop();
@@ -7650,7 +7638,13 @@ namespace WoLNamesBlackedOut
 
         private async void ProcessingPreviewEnabledCheckBox_CheckedChanged(object sender, RoutedEventArgs e)
         {
-            if (isWindowClosing || !running_state)
+            if (isWindowClosing)
+            {
+                return;
+            }
+
+            UpdateProcessingPreviewIntervalEnabled();
+            if (!running_state)
             {
                 return;
             }

@@ -265,30 +265,7 @@ bool PreviewPipeline::Initialize(
         LogFmt("[PreviewPipeline] Initialize: file='%s' is_video=%d\n", path_narrow, (int)is_video_);
     }
 
-    // WinML初期化
-    winml_utils_.SetD3D11Device(device_, context_);
-    winml_utils_.SetGpuVendor(device_manager_->GetGpuVendor());
-
-    LogToFile("[PreviewPipeline] Calling WinML Initialize...\n");
-    if (!winml_utils_.Initialize()) {
-        LogToFile("[PreviewPipeline] FAIL: WinML Initialize\n");
-        return false;
-    }
-    LogToFile("[PreviewPipeline] WinML Initialize OK\n");
-
-    // ONNXモデルロード
-    if (model_path) {
-        char model_narrow[400] = {};
-        WideCharToMultiByte(CP_ACP, 0, model_path, -1, model_narrow, sizeof(model_narrow)-1, nullptr, nullptr);
-        LogFmt("[PreviewPipeline] LoadModel: '%s'\n", model_narrow);
-        if (!winml_utils_.LoadModel(model_path)) {
-            LogToFile("[PreviewPipeline] WARN: LoadModel failed (continuing without inference)\n");
-        } else {
-            LogToFile("[PreviewPipeline] LoadModel OK\n");
-        }
-    } else {
-        LogToFile("[PreviewPipeline] model_path is null, skipping LoadModel\n");
-    }
+    model_path_ = model_path ? model_path : L"";
 
     // Compute Shader のサポート状態を確認し、GPU/CPU パイプラインを決定
     // WOL_FORCE_CPU_PIPELINE 環境変数があればそれを優先して CPU ラインを強制
@@ -333,27 +310,6 @@ bool PreviewPipeline::Initialize(
     ocr_last_frame_by_track_.clear();
     preview_frame_counter_ = 0;
     LogFmt("[ExcludeByName][Preview][Init] conf=%.3f bytetrack=disabled\n", conf_threshold_);
-
-    wchar_t modulePath[MAX_PATH] = {};
-    GetModuleFileNameW(nullptr, modulePath, MAX_PATH);
-    std::wstring basePath(modulePath);
-    size_t basePos = basePath.find_last_of(L"\\/");
-    if (basePos != std::wstring::npos) {
-        basePath = basePath.substr(0, basePos + 1);
-    }
-
-    std::wstring ocrModelPath = basePath + L"c_ppocr-v5-rec_sim.onnx";
-    std::wstring ocrDictPath = basePath + L"ppocrv5_en_dict.txt";
-
-    ocr_recognizer_.SetD3D11Device(device_, context_);
-    ocr_recognizer_.SetGpuVendor(device_manager_->GetGpuVendor());
-    const bool dict_loaded = ocr_recognizer_.LoadDictionary(ocrDictPath.c_str());
-    const bool prefer_gpu = !use_cpu_pipeline_;
-    const bool model_loaded = ocr_recognizer_.LoadModel(ocrModelPath.c_str(), prefer_gpu);
-    LogFmt("[ExcludeByName][Preview][Init] dict_loaded=%d model_loaded=%d (prefer_gpu=%d)\n", dict_loaded ? 1 : 0, model_loaded ? 1 : 0, prefer_gpu ? 1 : 0);
-    if (!dict_loaded || !model_loaded) {
-        LogToFile("[PreviewPipeline] WARN: OCR not ready, exclude-by-name will fallback to regular masking\n");
-    }
 
     // 動画/静止画別初期化
     LogToFile(is_video_ ? "[PreviewPipeline] Calling InitializeVideo...\n"
@@ -415,6 +371,20 @@ bool PreviewPipeline::InitializeVideo(const wchar_t* file_path) {
     }
 
     AVCodecParameters* codec_params = format_ctx_->streams[video_stream_index_]->codecpar;
+    if (codec_params->color_trc == AVCOL_TRC_SMPTE2084) {
+        hdr_transfer_mode_ = HdrTransferMode::Pq;
+    } else if (codec_params->color_trc == AVCOL_TRC_ARIB_STD_B67) {
+        hdr_transfer_mode_ = HdrTransferMode::Hlg;
+    }
+    source_is_bt2020_ = codec_params->color_primaries == AVCOL_PRI_BT2020;
+    if (hdr_transfer_mode_ != HdrTransferMode::None) {
+        if (!hdr_to_sdr_shader_.Initialize(device_)) {
+            LogToFile("[InitializeVideo] HDR to SDR shader initialization failed\n");
+            return false;
+        }
+        LogFmt("[InitializeVideo] HDR preview tone mapping enabled (transfer=%d, BT.2020=%d)\n",
+            static_cast<int>(hdr_transfer_mode_), source_is_bt2020_ ? 1 : 0);
+    }
     const AVCodec* decoder = avcodec_find_decoder(codec_params->codec_id);
     if (!decoder) {
         LogFmt("[InitializeVideo] No decoder for codec_id=%d\n", (int)codec_params->codec_id);
@@ -492,15 +462,8 @@ bool PreviewPipeline::InitializeImage(const wchar_t* file_path) {
     total_frames_ = 1;
     fps_ = 1;
 
-    // 静止画の場合、Open時に推論を実行してキャッシュ
-    const auto inferenceStart = PreviewClock::now();
-    if (winml_utils_.IsModelLoaded()) {
-        RunInference(image_texture_.Get(), image_width_, image_height_);
-    }
-    const double inferenceMs = ElapsedMilliseconds(inferenceStart);
-
-    LogFmt("[PreviewTiming] image_decode_upload_ms=%.3f inference_total_ms=%.3f size=%ux%u\n",
-        decodeMs, inferenceMs, image_width_, image_height_);
+    LogFmt("[PreviewTiming] image_decode_upload_ms=%.3f size=%ux%u\n",
+        decodeMs, image_width_, image_height_);
 
     std::cout << "Image preview initialized: " << image_width_ << "x" << image_height_ << std::endl;
 
@@ -515,6 +478,10 @@ void PreviewPipeline::Cleanup() {
     try {
         inference_done_ = false;
         cached_detections_.clear();
+        cached_cpu_frame_bgra_.release();
+        cached_cpu_preview_output_.release();
+        model_path_.clear();
+        ocr_init_attempted_ = false;
         tracker_.reset();
         ocr_text_by_track_id_.clear();
         ocr_last_frame_by_track_.clear();
@@ -541,6 +508,9 @@ void PreviewPipeline::Cleanup() {
         output_texture_.Reset();
 
         mask_shader_.Release();
+        hdr_to_sdr_shader_.Release();
+        hdr_transfer_mode_ = HdrTransferMode::None;
+        source_is_bt2020_ = false;
         winml_utils_.Uninitialize();
 
         device_manager_ = nullptr;
@@ -707,6 +677,14 @@ bool PreviewPipeline::GetVideoFrame(int frame_index) {
                 video_width_, video_height_, (AVPixelFormat)target->format,
                 video_width_, video_height_, AV_PIX_FMT_BGRA,
                 SWS_BILINEAR, nullptr, nullptr, nullptr);
+            if (sws && hdr_transfer_mode_ != HdrTransferMode::None && source_is_bt2020_) {
+                const int sourceRange = target->color_range == AVCOL_RANGE_JPEG ? 1 : 0;
+                sws_setColorspaceDetails(
+                    sws,
+                    sws_getCoefficients(SWS_CS_ITU709), sourceRange,
+                    sws_getCoefficients(SWS_CS_ITU709), 1,
+                    0, 1 << 16, 1 << 16);
+            }
             if (sws) {
                 std::vector<uint8_t> pixels(video_width_ * video_height_ * 4);
                 uint8_t* dst_data[1] = { pixels.data() };
@@ -740,15 +718,33 @@ bool PreviewPipeline::GetVideoFrame(int frame_index) {
         }
     }
 
-    // 動画プレビューではフレームごとに推論を更新する
-    // （静止画は InitializeImage で1回推論してキャッシュを再利用）
-    if (winml_utils_.IsModelLoaded()) {
-        {
-            std::lock_guard<std::mutex> lock(inference_mutex_);
-            inference_done_ = false;
-            cached_detections_.clear();
+    if (hdr_transfer_mode_ != HdrTransferMode::None) {
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> sdr_texture;
+        if (!hdr_to_sdr_shader_.Process(
+            context_, source_texture.Get(), hdr_transfer_mode_, source_is_bt2020_, sdr_texture)) {
+            LogToFile("[GetVideoFrame] HDR to SDR GPU conversion failed\n");
+            av_frame_free(&frame);
+            return false;
         }
-        RunInference(source_texture.Get(), video_width_, video_height_);
+        source_texture = std::move(sdr_texture);
+    }
+
+    cached_cpu_frame_bgra_.release();
+    {
+        std::lock_guard<std::mutex> lock(inference_mutex_);
+        inference_done_ = false;
+        cached_detections_.clear();
+    }
+    bool needs_inference;
+    {
+        std::lock_guard<std::mutex> lock(params_mutex_);
+        needs_inference = static_cast<MaskType>(mask_params_.blacked_type) != MaskType::No_Inference;
+    }
+    if (needs_inference) {
+        if (!EnsureInferenceModel() || !RunInference(source_texture.Get(), video_width_, video_height_)) {
+            av_frame_free(&frame);
+            return false;
+        }
     }
 
     // マスク適用
@@ -762,14 +758,61 @@ bool PreviewPipeline::GetVideoFrame(int frame_index) {
 bool PreviewPipeline::GetImageFrame() {
     if (!image_texture_) return false;
 
-    // 静止画は推論済み（InitializeImageで実行）
-    // マスク適用のみ実行
+    bool needs_inference;
+    {
+        std::lock_guard<std::mutex> lock(params_mutex_);
+        needs_inference = static_cast<MaskType>(mask_params_.blacked_type) != MaskType::No_Inference;
+    }
+    if (needs_inference && (!EnsureInferenceModel() || !RunInference(image_texture_.Get(), image_width_, image_height_))) {
+        return false;
+    }
     return ApplyMask(image_texture_.Get(), image_width_, image_height_);
 }
 
 // ============================================================
 // 推論実行（1回のみ、結果をキャッシュ）
 // ============================================================
+
+bool PreviewPipeline::EnsureInferenceModel() {
+    if (winml_utils_.IsModelLoaded()) return true;
+    if (model_path_.empty()) {
+        LogToFile("[PreviewPipeline] FAIL: model path is empty\n");
+        return false;
+    }
+    winml_utils_.SetD3D11Device(device_, context_);
+    winml_utils_.SetGpuVendor(device_manager_->GetGpuVendor());
+    if (!winml_utils_.Initialize() || !winml_utils_.LoadModel(model_path_.c_str())) {
+        LogToFile("[PreviewPipeline] FAIL: inference model initialization\n");
+        return false;
+    }
+    LogToFile("[PreviewPipeline] Inference model ready\n");
+    return true;
+}
+
+bool PreviewPipeline::EnsureOcrModel() {
+    if (ocr_init_attempted_) return ocr_recognizer_.IsReady();
+    ocr_init_attempted_ = true;
+
+    wchar_t modulePath[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, modulePath, MAX_PATH);
+    std::wstring basePath(modulePath);
+    size_t basePos = basePath.find_last_of(L"\\/");
+    if (basePos != std::wstring::npos) {
+        basePath = basePath.substr(0, basePos + 1);
+    }
+    std::wstring ocrModelPath = basePath + L"c_ppocr-v5-rec_sim.onnx";
+    std::wstring ocrDictPath = basePath + L"ppocrv5_en_dict.txt";
+    ocr_recognizer_.SetD3D11Device(device_, context_);
+    ocr_recognizer_.SetGpuVendor(device_manager_->GetGpuVendor());
+    const bool dict_loaded = ocr_recognizer_.LoadDictionary(ocrDictPath.c_str());
+    const bool prefer_gpu = !use_cpu_pipeline_;
+    const bool model_loaded = ocr_recognizer_.LoadModel(ocrModelPath.c_str(), prefer_gpu);
+    LogFmt("[ExcludeByName][Preview][Init] dict_loaded=%d model_loaded=%d (prefer_gpu=%d)\n", dict_loaded ? 1 : 0, model_loaded ? 1 : 0, prefer_gpu ? 1 : 0);
+    if (!dict_loaded || !model_loaded) {
+        LogToFile("[PreviewPipeline] WARN: OCR not ready, exclude-by-name will fallback to regular masking\n");
+    }
+    return dict_loaded && model_loaded && ocr_recognizer_.IsReady();
+}
 
 bool PreviewPipeline::RunInference(ID3D11Texture2D* source_texture, uint32_t width, uint32_t height) {
     std::lock_guard<std::mutex> lock(inference_mutex_);
@@ -1015,9 +1058,11 @@ bool PreviewPipeline::ApplyMask(ID3D11Texture2D* source_texture, uint32_t width,
 
     std::vector<Detection> class_filtered_detections;
     class_filtered_detections.reserve(cached_detections_.size());
-    for (const auto& d : cached_detections_) {
-        if (IsPreviewMaskClassEnabled(mask_params_, d.class_id)) {
-            class_filtered_detections.push_back(d);
+    if (blacked_type != MaskType::No_Inference) {
+        for (const auto& d : cached_detections_) {
+            if (IsPreviewMaskClassEnabled(mask_params_, d.class_id)) {
+                class_filtered_detections.push_back(d);
+            }
         }
     }
     LogFmt("[MaskClass][Preview] det_in=%zu det_after=%zu flags=%d\n",
@@ -1027,7 +1072,7 @@ bool PreviewPipeline::ApplyMask(ID3D11Texture2D* source_texture, uint32_t width,
 
     std::vector<Detection> active_detections = class_filtered_detections;
 
-    if (mask_params_.exclude_by_name_enabled) {
+    if (blacked_type != MaskType::No_Inference && mask_params_.exclude_by_name_enabled) {
         preview_frame_counter_++;
         LogFmt("[ExcludeByName][Preview] frame=%d det_in=%zu\n", preview_frame_counter_, class_filtered_detections.size());
 
@@ -1038,7 +1083,7 @@ bool PreviewPipeline::ApplyMask(ID3D11Texture2D* source_texture, uint32_t width,
         std::vector<std::pair<Detection, uint64_t>> tracked_entries;
         tracked_entries.reserve(class_filtered_detections.size());
         ocr_rois.reserve(class_filtered_detections.size());
-        const bool ocr_ready = ocr_recognizer_.IsReady();
+        const bool ocr_ready = !class_filtered_detections.empty() && EnsureOcrModel();
         uint64_t pseudo_track_id = 1;
 
         for (const auto& d : class_filtered_detections) {
@@ -1201,13 +1246,6 @@ bool PreviewPipeline::ApplyMask(ID3D11Texture2D* source_texture, uint32_t width,
         return true;
     }
 
-    // マスク適用が不要な場合
-    if (blacked_type == MaskType::No_Inference && mask_params_.fixed_rect_count == 0) {
-        output_texture_ = source_texture;
-        output_texture_->AddRef();
-        return true;
-    }
-
     // 検出部マスクテクスチャを生成（No_Inference時は生成しない）
     Microsoft::WRL::ComPtr<ID3D11Texture2D> detection_mask;
     if (blacked_type != MaskType::No_Inference && !active_detections.empty()) {
@@ -1234,7 +1272,6 @@ bool PreviewPipeline::ApplyMask(ID3D11Texture2D* source_texture, uint32_t width,
 
     if (!has_detection && !has_fixed) {
         output_texture_ = source_texture;
-        output_texture_->AddRef();
         std::wstring overridePath = copyright_image_path_override_;
         if (mask_params_.enable_copyright && output_texture_) {
             if (EnsureCopyrightWatermarkLoaded(overridePath)) {
@@ -1341,7 +1378,6 @@ bool PreviewPipeline::ApplyMask(ID3D11Texture2D* source_texture, uint32_t width,
         }
     } else {
         detection_output = source_texture;
-        detection_output->AddRef();
         detection_result = true;
     }
 
@@ -1418,7 +1454,6 @@ bool PreviewPipeline::ApplyMask(ID3D11Texture2D* source_texture, uint32_t width,
         }
     } else {
         fixed_output = source_texture;
-        fixed_output->AddRef();
         fixed_result = true;
     }
 
@@ -1433,7 +1468,6 @@ bool PreviewPipeline::ApplyMask(ID3D11Texture2D* source_texture, uint32_t width,
 
     if (!result || !output_texture_) {
         output_texture_ = source_texture;
-        output_texture_->AddRef();
     }
 
     std::wstring overridePath = copyright_image_path_override_;

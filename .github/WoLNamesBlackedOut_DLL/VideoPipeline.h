@@ -17,6 +17,7 @@ extern "C" {
 #include "D3D11DeviceManager.h"
 #include "WinMLUtils.h"
 #include "MaskShader.h"
+#include "HdrToSdrShader.h"
 #include "CoreTypes.h"
 #include "ByteTrackInterop.h"
 #include "OcrRecognizer.h"
@@ -153,6 +154,7 @@ private:
 
 	// D3D11デバイス
 	D3D11DeviceManager device_manager_;
+	HdrToSdrShader hdr_to_sdr_shader_;
 
 	// WinML
 	WinMLUtils winml_utils_;

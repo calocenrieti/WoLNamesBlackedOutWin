@@ -159,6 +159,24 @@
   <data name="SettingSectionTitle.Text" xml:space="preserve">
     <value>設定</value>
   </data>
+  <data name="MaskTypeSolid.Content" xml:space="preserve">
+    <value>塗りつぶし</value>
+  </data>
+  <data name="MaskTypeMosaic.Content" xml:space="preserve">
+    <value>モザイク</value>
+  </data>
+  <data name="MaskTypeBlur.Content" xml:space="preserve">
+    <value>ぼかし</value>
+  </data>
+  <data name="MaskTypeInpaint.Content" xml:space="preserve">
+    <value>インペイント</value>
+  </data>
+  <data name="MaskTypeImage.Content" xml:space="preserve">
+    <value>画像</value>
+  </data>
+  <data name="MaskTypeNoInference.Content" xml:space="preserve">
+    <value>推論なし</value>
+  </data>
   <data name="BlackedOutTypeText.Text" xml:space="preserve">
     <value> BlackedOutタイプ</value>
   </data>

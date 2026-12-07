@@ -104,13 +104,13 @@
                             <StackPanel HorizontalAlignment="Center">
                                 <StackPanel Orientation="Horizontal"  Margin="4">
                                     <TextBlock x:Uid="BlackedOutTypeText" Text="BlackedOut_Type" Margin="4,0,0,0" VerticalAlignment="Center" />
-                                    <ComboBox x:Name="BlackedOut_ComboBox" SelectedIndex="0" VerticalAlignment="Center" Margin="4,0,0,0" Width="100" SelectionChanged="BlackedOut_ComboBox_SelectionChanged">
-                                        <ComboBoxItem Content="Solid" />
-                                        <ComboBoxItem Content="Mosaic" />
-                                        <ComboBoxItem Content="Blur" />
-                                        <ComboBoxItem Content="Inpaint" />
-                                         <ComboBoxItem Content="Image" />
-                                        <ComboBoxItem Content="No_Inference" />
+                                    <ComboBox x:Name="BlackedOut_ComboBox" SelectedIndex="0" VerticalAlignment="Center" Margin="4,0,0,0" Width="120" SelectionChanged="BlackedOut_ComboBox_SelectionChanged">
+                                        <ComboBoxItem x:Uid="MaskTypeSolid" Tag="Solid" Content="Solid" />
+                                        <ComboBoxItem x:Uid="MaskTypeMosaic" Tag="Mosaic" Content="Mosaic" />
+                                        <ComboBoxItem x:Uid="MaskTypeBlur" Tag="Blur" Content="Blur" />
+                                        <ComboBoxItem x:Uid="MaskTypeInpaint" Tag="Inpaint" Content="Inpaint" />
+                                        <ComboBoxItem x:Uid="MaskTypeImage" Tag="Image" Content="Image" />
+                                        <ComboBoxItem x:Uid="MaskTypeNoInference" Tag="No_Inference" Content="No_Inference" />
                                     </ComboBox>
                                 </StackPanel>
                                 <StackPanel HorizontalAlignment="Center">
@@ -135,11 +135,11 @@
                             <StackPanel HorizontalAlignment="Center" Margin="4,0,0,0">
                                 <StackPanel Orientation="Horizontal"  Margin="4">
                                     <TextBlock x:Uid="FixedFrameTypeText" Text="FixedFrame_Type" Margin="4,0,0,0" VerticalAlignment="Center" />
-                                    <ComboBox x:Name="FixedFrame_ComboBox" SelectedIndex="0" VerticalAlignment="Center" Margin="4,0,0,0" Width="100" SelectionChanged="FixedFrame_ComboBox_SelectionChanged">
-                                        <ComboBoxItem Content="Solid" />
-                                        <ComboBoxItem Content="Mosaic" />
-                                        <ComboBoxItem Content="Blur" />
-                                        <ComboBoxItem Content="Image" />
+                                    <ComboBox x:Name="FixedFrame_ComboBox" SelectedIndex="0" VerticalAlignment="Center" Margin="4,0,0,0" Width="120" SelectionChanged="FixedFrame_ComboBox_SelectionChanged">
+                                        <ComboBoxItem x:Uid="MaskTypeSolid" Tag="Solid" Content="Solid" />
+                                        <ComboBoxItem x:Uid="MaskTypeMosaic" Tag="Mosaic" Content="Mosaic" />
+                                        <ComboBoxItem x:Uid="MaskTypeBlur" Tag="Blur" Content="Blur" />
+                                        <ComboBoxItem x:Uid="MaskTypeImage" Tag="Image" Content="Image" />
                                     </ComboBox>
                                 </StackPanel>
                                 <StackPanel  HorizontalAlignment="Center" >

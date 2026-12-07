@@ -4,6 +4,7 @@
 #include "D3D11DeviceManager.h"
 #include "WinMLUtils.h"
 #include "MaskShader.h"
+#include "HdrToSdrShader.h"
 #include "ByteTrackInterop.h"
 #include "OcrRecognizer.h"
 #include "CpuPreprocessor.h"
@@ -130,6 +131,8 @@ private:
     bool GetImageFrame();
 
     // 推論実行（1回のみ、結果をキャッシュ）
+    bool EnsureInferenceModel();
+    bool EnsureOcrModel();
     bool RunInference(ID3D11Texture2D* source_texture, uint32_t width, uint32_t height);
 
     // マスク適用（推論結果キャッシュを使用）
@@ -168,9 +171,14 @@ private:
 
     // WinML
     WinMLUtils winml_utils_;
+    std::wstring model_path_;
+    bool ocr_init_attempted_ = false;
 
     // マスクシェーダー
     MaskShader mask_shader_;
+    HdrToSdrShader hdr_to_sdr_shader_;
+    HdrTransferMode hdr_transfer_mode_ = HdrTransferMode::None;
+    bool source_is_bt2020_ = false;
 
     // CPU / OpenCV パイプライン
     bool use_cpu_pipeline_ = false;

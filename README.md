@@ -10,11 +10,14 @@ https://apps.microsoft.com/detail/9P5W7QTSH297?hl=ja-jp&gl=JP&ocid=pdpshare
 アプリの操作説明はこちらから<br>
 https://blog.calocenrieti.com/blog/wol_names_blacked_out_win/
 
+名前のマスク方式で `No_Inference` を選択すると、名前検出（YOLO）と名前除外用OCRを実行しません。固定矩形マスクやCopyrightの貼り付けなど、他の設定は引き続き適用されます。プレビューも同様です。
+
 ## 技術的ポイント
 - Ultralytics yolo26をデータセットを準備してPythonで学習、ONNXにエクスポート、onnxsimでシンプル化、Modeloptで入出力以外をFP16に変更。
 - UIをC# WinUI3、ONNX推論や動画入出力をC++で作成
 - ONNX推論にはWindowsMLを利用。TensorRT-RTX、MigraphX、OpenVINO、DirectMLの中から使えるものを使う。
 - 動画入出力にはFFmpeg dllを利用。
+- HDR（PQ/HLG）動画はデコード後にGPUシェーダーでトーンマッピングし、検出・マスク処理・エンコードをSDR（Rec.709）に統一します。
 - 動画入力から前処理、推論、後処理、動画出力をGPU内で完結するzero-copyでパフォーマンス改善しています。（但しIntel QSV利用時は部分的にCPUコピーが発生する）
 - 動画入出力、推論、OCRをスレッド対応しています。
 - PaddleOCRを利用し名前をOCRしてマスク対象外を判定しています。

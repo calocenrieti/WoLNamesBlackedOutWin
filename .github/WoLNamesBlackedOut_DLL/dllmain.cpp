@@ -150,6 +150,7 @@ extern "C" __declspec(dllexport) int __stdcall ProcessVideo(
     double trim_end_seconds,
     float conf_threshold,
     const char* color_primaries,
+    const char* color_transfer,
     const RectInfo* rects, int count,
     ColorInfo name_color, ColorInfo fixframe_color,
     bool copyright,
@@ -264,6 +265,12 @@ extern "C" __declspec(dllexport) int __stdcall ProcessVideo(
     config.model_path  = wmodelPath.c_str();
     config.input_width    = 640;
     config.input_height   = 640;
+    if (color_transfer && _stricmp(color_transfer, "smpte2084") == 0) {
+        config.hdr_transfer_mode = WoLNamesBlackedOut::Core::HdrTransferMode::Pq;
+    } else if (color_transfer && _stricmp(color_transfer, "arib-std-b67") == 0) {
+        config.hdr_transfer_mode = WoLNamesBlackedOut::Core::HdrTransferMode::Hlg;
+    }
+    config.source_is_bt2020 = color_primaries && _stricmp(color_primaries, "bt2020") == 0;
     // PreviewPipelineと同じしきい値に合わせる
     config.conf_threshold = std::clamp(conf_threshold, 0.01f, 0.50f);
     config.iou_threshold  = 0.45f;

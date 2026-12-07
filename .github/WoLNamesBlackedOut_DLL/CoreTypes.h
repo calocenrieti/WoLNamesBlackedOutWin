@@ -116,6 +116,12 @@ namespace WoLNamesBlackedOut::Core {
 		Image = 5
 	};
 
+	enum class HdrTransferMode : int {
+		None = 0,
+		Pq = 1,
+		Hlg = 2
+	};
+
 	/**
 	 * @brief パイプライン設定
 	 */
@@ -123,6 +129,8 @@ namespace WoLNamesBlackedOut::Core {
 		// 入出力
 		const wchar_t* input_path;
 		const wchar_t* output_path;
+		HdrTransferMode hdr_transfer_mode;
+		bool source_is_bt2020;
 
 		// AIモデル
 		const wchar_t* model_path;       // ONNXモデルファイルパス
@@ -198,7 +206,8 @@ namespace WoLNamesBlackedOut::Core {
 
 		// デフォルトコンストラクタ
 		PipelineConfig()
-			: input_path(nullptr), output_path(nullptr), model_path(nullptr), labels_path(nullptr),
+			: input_path(nullptr), output_path(nullptr), hdr_transfer_mode(HdrTransferMode::None), source_is_bt2020(false),
+			  model_path(nullptr), labels_path(nullptr),
 			  input_width(640), input_height(640), conf_threshold(0.25f), iou_threshold(0.45f),
 			  encoder_type(HwEncoderType::Auto), bitrate(5'000'000), fps(30), for_x(false), disable_audio(false),
 			  trim_start_seconds(0.0), trim_end_seconds(0.0),
